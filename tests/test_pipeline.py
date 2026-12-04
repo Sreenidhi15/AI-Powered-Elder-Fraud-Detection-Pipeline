@@ -276,8 +276,7 @@ def test_empty_log_is_reported_not_crashed(tmp_path):
     """An empty log must not surface as an opaque sklearn error."""
     empty = tmp_path / "empty.csv"
     empty.write_text(
-        "timestamp,account_id,event_type,device_id,source_ip,amount,status
-"
+        "timestamp,account_id,event_type,device_id,source_ip,amount,status\n"
     )
     result = run_detection(str(empty))
     assert len(result) == 0
