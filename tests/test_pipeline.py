@@ -1,0 +1,140 @@
+"""End-to-end and unit tests for the elder fraud detection pipeline."""
+
+import os
+import subprocess
+import sys
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from features import engineer_features, get_feature_matrix, load_data  # noqa: E402
+from fraud_typology import classify_row  # noqa: E402
+from detect_fraud import build_json_alerts, run_detection  # noqa: E402
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(scope="module")
+def sample_log(tmp_path_factory):
+    out = tmp_path_factory.mktemp("logs") / "sample.csv"
+    subprocess.run(
+        [sys.executable, "generate_sample_data.py", "--output", str(out)],
+        cwd=REPO_ROOT, check=True, capture_output=True,
+    )
+    return str(out)
+
+
+def _log(rows):
+    return pd.DataFrame([
+        {
+            "timestamp": pd.Timestamp(ts), "account_id": "acct-001", "age_group": "65+",
+            "event_type": etype, "device_id": device, "source_ip": ip,
+            "amount": amount, "status": status,
+        }
+        for ts, etype, device, ip, amount, status in rows
+    ])
+
+
+def test_generator_injects_scam_patterns(sample_log):
+    df = pd.read_csv(sample_log)
+    assert len(df) > 100
+    assert set(["login", "transfer", "add_payee", "contact_change", "login_failed"]) <= set(df["event_type"])
+
+
+def test_load_data_rejects_missing_columns(tmp_path):
+    bad = tmp_path / "bad.csv"
+    bad.write_text("timestamp,account_id\n2026-01-01,acct-001\n")
+    with pytest.raises(ValueError, match="missing required column"):
+        load_data(str(bad))
+
+
+def test_first_event_is_not_flagged_as_new_device():
+    df = _log([
+        ("2026-06-01 10:00", "login", "device-a", "192.168.1.5", 0.0, "success"),
+        ("2026-06-01 11:00", "login", "device-b", "192.168.1.9", 0.0, "success"),
+    ])
+    out = engineer_features(df)
+    assert out.loc[0, "new_device"] == 0  # nothing to compare the first event against
+    assert out.loc[1, "new_device"] == 1
+    assert out.loc[1, "new_ip"] == 1
+
+
+def test_new_payee_then_transfer_and_amount_ratio():
+    df = _log([
+        ("2026-06-01 10:00", "transfer", "device-a", "192.168.1.5", 100.0, "success"),
+        ("2026-06-02 10:00", "transfer", "device-a", "192.168.1.5", 100.0, "success"),
+        ("2026-06-18 14:00", "add_payee", "device-a", "192.168.1.5", 0.0, "success"),
+        ("2026-06-18 14:10", "transfer", "device-a", "192.168.1.5", 4800.0, "success"),
+    ])
+    out = engineer_features(df)
+    last = out.iloc[-1]
+    assert last["new_payee_then_transfer"] == 1
+    assert last["amount_vs_history_ratio"] == pytest.approx(48.0)
+    assert "ROMANCE_GRANDPARENT_SCAM" in classify_row(last)
+
+
+def test_contact_change_then_transfer():
+    df = _log([
+        ("2026-06-22 11:00", "contact_change", "device-x", "203.0.113.5", 0.0, "success"),
+        ("2026-06-22 11:15", "transfer", "device-x", "203.0.113.5", 3500.0, "success"),
+    ])
+    out = engineer_features(df)
+    assert out.iloc[-1]["contact_change_then_transfer"] == 1
+    assert "PHISHING_CREDENTIAL_RESET" in classify_row(out.iloc[-1])
+
+
+def test_login_failure_burst_then_new_device_login():
+    rows = [
+        (f"2026-06-15 03:0{i}", "login_failed", f"device-bad{i}", "203.0.113.9", 0.0, "failure")
+        for i in range(8)
+    ]
+    rows.append(("2026-06-15 03:10", "login", "device-bad9", "203.0.113.9", 0.0, "success"))
+    out = engineer_features(_log(rows))
+    last = out.iloc[-1]
+    assert last["login_fail_rate_recent"] > 0.3
+    assert last["new_device"] == 1
+    assert last["is_off_hours"] == 1
+    assert "ACCOUNT_TAKEOVER" in classify_row(last)
+
+
+def test_features_use_prior_activity_only():
+    """Truncating the log must not change the features of the events that remain."""
+    df = _log([
+        ("2026-06-01 10:00", "login", "device-a", "192.168.1.5", 0.0, "success"),
+        ("2026-06-01 10:30", "transfer", "device-a", "192.168.1.5", 100.0, "success"),
+        ("2026-06-01 11:00", "transfer", "device-b", "203.0.113.1", 9000.0, "success"),
+    ])
+    full = engineer_features(df)
+    truncated = engineer_features(df.iloc[:2].copy())
+    cols = get_feature_matrix(full).columns
+    pd.testing.assert_frame_equal(full.iloc[:2][cols], truncated[cols])
+
+
+def test_end_to_end_flags_injected_scams(sample_log):
+    result = run_detection(sample_log, contamination=0.05)
+
+    assert {"anomaly_score", "is_anomaly", "fraud_typologies"} <= set(result.columns)
+    flagged = result[result["is_anomaly"] == 1]
+    assert len(flagged) > 0
+
+    # the four seeded scam accounts should surface in the flagged set
+    assert {"acct-000", "acct-001", "acct-002", "acct-003"} & set(flagged["account_id"])
+
+    classified = flagged[flagged["fraud_typologies"] != "Unclassified"]
+    assert len(classified) > 0
+
+    alerts = build_json_alerts(result)
+    assert len(alerts) == len(flagged)
+    assert all(a["severity"] in {"high", "medium"} for a in alerts)
+    assert all(a["recommended_action"] for a in alerts)
+
+
+def test_visualization_writes_png(sample_log, tmp_path):
+    from visualize import plot_activity
+
+    result = run_detection(sample_log, contamination=0.05)
+    out = tmp_path / "timeline.png"
+    plot_activity(result, str(out))
+    assert out.exists() and out.stat().st_size > 0

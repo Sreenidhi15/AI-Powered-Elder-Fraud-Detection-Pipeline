@@ -9,6 +9,7 @@ bank fraud teams or Adult Protective Services caseworkers.
 Usage:
     python detect_fraud.py --input logs/sample.csv
     python detect_fraud.py --input logs/sample.csv --output results/scored.csv --json alerts.json
+    python detect_fraud.py --input logs/sample.csv --plot results/timeline.png
 """
 
 import argparse
@@ -21,6 +22,7 @@ from sklearn.preprocessing import StandardScaler
 
 from features import load_data, engineer_features, get_feature_matrix
 from fraud_typology import annotate
+from visualize import plot_activity
 
 
 def run_detection(input_path: str, contamination: float = 0.05, random_state: int = 42) -> pd.DataFrame:
@@ -85,6 +87,7 @@ def main():
     parser.add_argument("--input", required=True, help="Path to input CSV account activity log")
     parser.add_argument("--output", default=None, help="Path to write scored CSV output")
     parser.add_argument("--json", default=None, help="Path to write SOAR-ready JSON alerts")
+    parser.add_argument("--plot", default=None, help="Path to write the activity visualization PNG")
     parser.add_argument("--contamination", type=float, default=0.05,
                          help="Expected proportion of anomalous events (default: 0.05)")
     args = parser.parse_args()
@@ -103,6 +106,10 @@ def main():
         with open(args.json, "w") as f:
             json.dump(alerts, f, indent=2)
         print(f"SOAR-ready JSON alerts written to {args.json} ({len(alerts)} alerts)")
+
+    if args.plot:
+        path = plot_activity(result, args.plot)
+        print(f"Visualization written to {path}")
 
 
 if __name__ == "__main__":

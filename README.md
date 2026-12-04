@@ -35,8 +35,43 @@ git clone https://github.com/Sreenidhi15/AI-Powered-Elder-Fraud-Detection-Pipeli
 cd AI-Powered-Elder-Fraud-Detection-Pipeline
 pip install -r requirements.txt
 python generate_sample_data.py --output logs/sample.csv
-python detect_fraud.py --input logs/sample.csv --output results/scored.csv --json results/alerts.json
+python detect_fraud.py --input logs/sample.csv     --output results/scored.csv     --json results/alerts.json     --plot results/timeline.png
 ```
+
+Run the tests:
+
+```
+pip install pytest
+pytest -q
+```
+
+## Modules
+
+| File | Role |
+|---|---|
+| `generate_sample_data.py` | Synthetic elder account activity log with four seeded scam patterns |
+| `features.py` | Behavioral feature engineering, computed from prior activity only |
+| `detect_fraud.py` | Isolation Forest scoring, CLI, and SOAR-ready JSON alert output |
+| `fraud_typology.py` | Maps flagged events to recognized elder fraud typologies |
+| `visualize.py` | Activity timeline and typology breakdown figure |
+| `tests/test_pipeline.py` | Unit tests per feature plus an end-to-end run |
+
+## Features
+
+Each event is scored against features derived only from that account's earlier
+activity, so a batch run and a live stream produce the same values:
+
+| Feature | Meaning |
+|---|---|
+| `new_device` / `new_ip` | First time this device or IP has been seen on the account |
+| `is_off_hours` | Event fell outside 7am–10pm |
+| `is_sensitive_action` | Password reset, contact change, add payee, or transfer |
+| `login_fail_rate_recent` | Share of the account's last hour of activity that failed login |
+| `login_fail_burst` | Failed logins for the account in the last 10 minutes |
+| `rapid_sensitive_actions` | Sensitive actions for the account in the last 30 minutes |
+| `contact_change_then_transfer` | Transfer within an hour of a contact info change |
+| `new_payee_then_transfer` | Transfer within an hour of a new payee being added |
+| `amount_vs_history_ratio` | Transfer amount over the account's typical transfer amount |
 
 ## Status
 
@@ -46,4 +81,5 @@ python detect_fraud.py --input logs/sample.csv --output results/scored.csv --jso
 - [x] Isolation Forest model and scoring
 - [x] Fraud typology mapping
 - [x] JSON alert output
-- [ ] Matplotlib visualization
+- [x] Matplotlib visualization
+- [x] Unit and end-to-end tests
