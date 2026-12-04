@@ -34,6 +34,13 @@ def run_detection(input_path: str, contamination: float = DEFAULT_CONTAMINATION,
     """Load account activity logs, engineer features, and score every event."""
     raw_df = load_data(input_path)
     featured_df = engineer_features(raw_df)
+
+    if featured_df.empty:
+        # Isolation Forest raises an opaque "Found array with 0 sample(s)" here,
+        # so return an empty scored frame and let the caller report it plainly
+        empty = featured_df.assign(anomaly_score=[], is_anomaly=[])
+        return build_episodes(annotate(empty))
+
     X = get_feature_matrix(featured_df)
 
     scaler = StandardScaler()

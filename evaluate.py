@@ -24,7 +24,15 @@ from episodes import summarize_episodes
 def score_at(input_path: str, contamination: float) -> dict:
     """Run the pipeline at one contamination setting and measure the outcome."""
     result = run_detection(input_path, contamination=contamination)
-    result["ground_truth"] = result.get("ground_truth", pd.Series(dtype=str)).fillna("")
+
+    # without labels every metric below is meaningless, and the old code
+    # silently reported precision 1.0 on unlabelled data rather than refusing
+    if "ground_truth" not in result.columns:
+        raise ValueError(
+            "Input has no ground_truth column, so recall and precision cannot be "
+            "measured. Regenerate the log with generate_sample_data.py."
+        )
+    result["ground_truth"] = result["ground_truth"].fillna("")
 
     episodes = summarize_episodes(result)
 

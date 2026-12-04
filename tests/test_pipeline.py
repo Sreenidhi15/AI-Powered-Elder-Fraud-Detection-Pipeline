@@ -270,3 +270,26 @@ def test_same_seed_reproduces_the_same_log(tmp_path):
 
     assert outs[0] == outs[1], "same seed produced different data"
     assert outs[0] != outs[2], "different seeds produced identical data"
+
+
+def test_empty_log_is_reported_not_crashed(tmp_path):
+    """An empty log must not surface as an opaque sklearn error."""
+    empty = tmp_path / "empty.csv"
+    empty.write_text(
+        "timestamp,account_id,event_type,device_id,source_ip,amount,status
+"
+    )
+    result = run_detection(str(empty))
+    assert len(result) == 0
+    assert build_json_alerts(result) == []
+
+
+def test_evaluate_refuses_an_unlabelled_log(tmp_path, sample_log):
+    """Metrics without ground truth are meaningless; refuse rather than invent."""
+    from evaluate import score_at
+
+    unlabelled = tmp_path / "unlabelled.csv"
+    pd.read_csv(sample_log).drop(columns=["ground_truth"]).to_csv(unlabelled, index=False)
+
+    with pytest.raises(ValueError, match="ground_truth"):
+        score_at(str(unlabelled), DEFAULT_CONTAMINATION)
