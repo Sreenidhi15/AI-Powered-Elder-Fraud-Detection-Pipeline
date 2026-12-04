@@ -94,6 +94,7 @@ def generate_normal_activity(accounts: list, n_events: int, start: pd.Timestamp)
             "source_ip": str(np.random.choice(ips[acct])),
             "amount": amount,
             "status": status,
+            "ground_truth": "",
         })
     return rows
 
@@ -110,6 +111,7 @@ def inject_account_takeover(account: str, start: pd.Timestamp) -> list:
             "source_ip": _fake_public_ip(),
             "amount": 0.0,
             "status": "failure",
+            "ground_truth": "ACCOUNT_TAKEOVER",
         })
     rows.append({
         "timestamp": start + pd.Timedelta(seconds=200),
@@ -120,6 +122,7 @@ def inject_account_takeover(account: str, start: pd.Timestamp) -> list:
         "source_ip": _fake_public_ip(),
         "amount": 0.0,
         "status": "success",
+        "ground_truth": "ACCOUNT_TAKEOVER",
     })
     return rows
 
@@ -130,13 +133,13 @@ def inject_romance_scam(account: str, start: pd.Timestamp, device: str, ip: str)
             "timestamp": start,
             "account_id": account, "age_group": "65+", "event_type": "add_payee",
             "device_id": device, "source_ip": ip,
-            "amount": 0.0, "status": "success",
+            "amount": 0.0, "status": "success", "ground_truth": "ROMANCE_GRANDPARENT_SCAM",
         },
         {
             "timestamp": start + pd.Timedelta(minutes=10),
             "account_id": account, "age_group": "65+", "event_type": "transfer",
             "device_id": device, "source_ip": ip,
-            "amount": 4800.00, "status": "success",
+            "amount": 4800.00, "status": "success", "ground_truth": "ROMANCE_GRANDPARENT_SCAM",
         },
     ]
 
@@ -151,6 +154,7 @@ def inject_tech_support_scam(account: str, start: pd.Timestamp, device: str, ip:
             "device_id": device, "source_ip": ip,
             "amount": 1200.00 if etype == "transfer" else 0.0,
             "status": "success",
+            "ground_truth": "TECH_SUPPORT_SCAM",
         })
     return rows
 
@@ -161,13 +165,13 @@ def inject_phishing_reset(account: str, start: pd.Timestamp) -> list:
             "timestamp": start,
             "account_id": account, "age_group": "65+", "event_type": "contact_change",
             "device_id": f"device-{uuid.uuid4().hex[:8]}", "source_ip": _fake_public_ip(),
-            "amount": 0.0, "status": "success",
+            "amount": 0.0, "status": "success", "ground_truth": "PHISHING_CREDENTIAL_RESET",
         },
         {
             "timestamp": start + pd.Timedelta(minutes=15),
             "account_id": account, "age_group": "65+", "event_type": "transfer",
             "device_id": f"device-{uuid.uuid4().hex[:8]}", "source_ip": _fake_public_ip(),
-            "amount": 3500.00, "status": "success",
+            "amount": 3500.00, "status": "success", "ground_truth": "PHISHING_CREDENTIAL_RESET",
         },
     ]
 

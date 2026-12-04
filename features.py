@@ -13,6 +13,7 @@ new_ip                      first time this source IP has been seen for the acco
 is_off_hours                event fell outside normal customer hours
 is_sensitive_action         password reset, contact change, add payee or transfer
 login_fail_rate_recent      share of the account's last hour of activity that failed login
+                            (held to a minimum denominator so one typo is not a burst)
 login_fail_burst            count of failed logins for the account in the last 10 minutes
 rapid_sensitive_actions     sensitive actions for the account in the last 30 minutes
 contact_change_then_transfer transfer within an hour of a contact information change
@@ -43,6 +44,12 @@ MIN_TRANSFER_HISTORY = 5
 # and a floor under the baseline, so an account whose history is a few small
 # $20 transfers does not make every normal payment look enormous
 MIN_BASELINE_AMOUNT = 100.0
+
+# the same thin-denominator trap applies to the failure rate: one mistyped
+# password in a quiet hour is 1/1 = 1.0, indistinguishable from a credential
+# stuffing burst. Hold the denominator at a floor so a rate needs real volume
+# behind it; login_fail_burst carries the raw count on its own.
+MIN_RECENT_EVENTS_FOR_RATE = 4
 
 REQUIRED_COLUMNS = [
     "timestamp",
@@ -112,7 +119,8 @@ def _account_features(group: pd.DataFrame) -> pd.DataFrame:
 
         recent_hour = [h for h in history if ts - h[0] <= RECENT_FAIL_WINDOW]
         recent_fail_count = sum(1 for h in recent_hour if h[2]) + int(failed_login)
-        login_fail_rate_recent = recent_fail_count / (len(recent_hour) + 1)
+        recent_total = max(len(recent_hour) + 1, MIN_RECENT_EVENTS_FOR_RATE)
+        login_fail_rate_recent = recent_fail_count / recent_total
 
         login_fail_burst = sum(
             1 for h in history if h[2] and ts - h[0] <= FAIL_BURST_WINDOW

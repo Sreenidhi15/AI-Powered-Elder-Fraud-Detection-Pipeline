@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from features import engineer_features, get_feature_matrix, load_data  # noqa: E402
 from fraud_typology import classify_row  # noqa: E402
-from detect_fraud import build_json_alerts, run_detection  # noqa: E402
+from detect_fraud import DEFAULT_CONTAMINATION, build_json_alerts, run_detection  # noqa: E402
+from episodes import build_episodes, summarize_episodes  # noqa: E402
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -164,9 +165,10 @@ def test_end_to_end_flags_injected_scams(sample_log):
     classified = flagged[flagged["fraud_typologies"] != "Unclassified"]
     assert len(classified) > 0
 
+    # alerts are one per episode, not one per event
     alerts = build_json_alerts(result)
-    assert len(alerts) == len(flagged)
-    assert all(a["severity"] in {"high", "medium"} for a in alerts)
+    assert 0 < len(alerts) <= len(flagged)
+    assert all(a["severity"] in {"high", "medium", "low"} for a in alerts)
     assert all(a["recommended_action"] for a in alerts)
 
 
@@ -177,3 +179,79 @@ def test_visualization_writes_png(sample_log, tmp_path):
     out = tmp_path / "timeline.png"
     plot_activity(result, str(out))
     assert out.exists() and out.stat().st_size > 0
+
+
+def test_one_typo_is_not_a_credential_stuffing_burst():
+    """A lone failed login must not score the same failure rate as an attack."""
+    df = _log([
+        ("2026-06-03 06:23", "login_failed", "device-a", "192.168.1.5", 0.0, "failure"),
+    ])
+    out = engineer_features(df)
+    assert out.iloc[-1]["login_fail_rate_recent"] <= 0.3
+    assert "ACCOUNT_TAKEOVER" not in classify_row(out.iloc[-1])
+
+    # a real burst still clears the threshold
+    rows = [
+        (f"2026-06-15 03:0{i}", "login_failed", f"device-bad{i}", "203.0.113.9", 0.0, "failure")
+        for i in range(6)
+    ]
+    out = engineer_features(_log(rows))
+    assert out.iloc[-1]["login_fail_rate_recent"] > 0.3
+
+
+def test_episode_collapses_a_burst_into_one_case():
+    """Ten events of one takeover must be one alert, not ten."""
+    rows = [
+        (f"2026-06-15 03:0{i}", "login_failed", f"device-bad{i}", "203.0.113.9", 0.0, "failure")
+        for i in range(8)
+    ]
+    rows.append(("2026-06-15 03:10", "login", "device-bad9", "203.0.113.9", 0.0, "success"))
+    df = engineer_features(_log(rows))
+    df["is_anomaly"] = 1
+    df["anomaly_score"] = -0.1
+    df["fraud_typologies"] = "Account Takeover"
+
+    episodes = summarize_episodes(build_episodes(df))
+    assert len(episodes) == 1
+    assert episodes.iloc[0]["n_flagged"] == 9
+
+
+def test_episode_classifies_the_opening_move_of_a_sequence():
+    """The contact change that starts a phishing reset is unclassifiable alone."""
+    df = _log([
+        ("2026-06-22 11:00", "contact_change", "device-x", "203.0.113.5", 0.0, "success"),
+        ("2026-06-22 11:15", "transfer", "device-x", "203.0.113.5", 3500.0, "success"),
+    ])
+    featured = engineer_features(df)
+
+    # on its own the first row matches nothing: it has no prior context
+    assert classify_row(featured.iloc[0]) == []
+
+    featured["is_anomaly"] = [1, 0]  # only the contact change was flagged
+    featured["anomaly_score"] = -0.1
+    episodes = summarize_episodes(build_episodes(featured))
+    assert len(episodes) == 1
+    assert "Phishing-Enabled Credential Reset" in episodes.iloc[0]["fraud_typologies"]
+
+
+def test_default_contamination_catches_every_injected_scam(sample_log):
+    """Guards the tuned default against regressions in features or the model."""
+    from evaluate import score_at
+
+    scored = score_at(sample_log, DEFAULT_CONTAMINATION)
+    assert scored["recall"] == 1.0, "a seeded scam went undetected at the default setting"
+    assert scored["episodes"] <= 15, "review queue has grown; re-run evaluate.py"
+    assert scored["classified_episodes"] >= 4
+
+
+def test_alerts_are_per_episode_and_ranked_by_evidence(sample_log):
+    result = run_detection(sample_log, contamination=DEFAULT_CONTAMINATION)
+    alerts = build_json_alerts(result)
+
+    assert len(alerts) == len(summarize_episodes(result))
+    assert all(a["severity"] in {"high", "medium", "low"} for a in alerts)
+
+    # an episode with no matched typology must not be sold as a confirmed scam
+    for alert in alerts:
+        if alert["fraud_typologies"] == "Unclassified":
+            assert alert["severity"] == "low"
