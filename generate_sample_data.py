@@ -12,14 +12,25 @@ Usage:
 
 import argparse
 import os
-import uuid
 
 import numpy as np
 import pandas as pd
 
 
+# Device IDs come from their own RNG stream rather than uuid4, which ignores
+# --seed and made the generator only partly reproducible. Keeping it separate
+# from np.random means seeding it does not shift the sequence that produces
+# timestamps, amounts and IPs, so a given seed still yields the same activity.
+_DEVICE_RNG = np.random.RandomState(0)
+
+
+def _seed_device_ids(seed: int) -> None:
+    global _DEVICE_RNG
+    _DEVICE_RNG = np.random.RandomState(seed + 9973)
+
+
 def _fake_device_id() -> str:
-    return f"device-{uuid.uuid4().hex[:8]}"
+    return f"device-{int(_DEVICE_RNG.randint(0, 2 ** 32, dtype=np.uint32)):08x}"
 
 
 def _fake_public_ip() -> str:
@@ -39,7 +50,7 @@ def generate_normal_activity(accounts: list, n_events: int, start: pd.Timestamp)
     # each account has a small set of its own devices and IPs (home laptop,
     # phone, maybe a tablet) rather than exactly one forever
     devices = {
-        acct: [f"device-{uuid.uuid4().hex[:8]}" for _ in range(np.random.randint(1, 4))]
+        acct: [_fake_device_id() for _ in range(np.random.randint(1, 4))]
         for acct in accounts
     }
     ips = {
@@ -107,7 +118,7 @@ def inject_account_takeover(account: str, start: pd.Timestamp) -> list:
             "account_id": account,
             "age_group": "65+",
             "event_type": "login_failed",
-            "device_id": f"device-{uuid.uuid4().hex[:8]}",
+            "device_id": _fake_device_id(),
             "source_ip": _fake_public_ip(),
             "amount": 0.0,
             "status": "failure",
@@ -118,7 +129,7 @@ def inject_account_takeover(account: str, start: pd.Timestamp) -> list:
         "account_id": account,
         "age_group": "65+",
         "event_type": "login",
-        "device_id": f"device-{uuid.uuid4().hex[:8]}",
+        "device_id": _fake_device_id(),
         "source_ip": _fake_public_ip(),
         "amount": 0.0,
         "status": "success",
@@ -164,13 +175,13 @@ def inject_phishing_reset(account: str, start: pd.Timestamp) -> list:
         {
             "timestamp": start,
             "account_id": account, "age_group": "65+", "event_type": "contact_change",
-            "device_id": f"device-{uuid.uuid4().hex[:8]}", "source_ip": _fake_public_ip(),
+            "device_id": _fake_device_id(), "source_ip": _fake_public_ip(),
             "amount": 0.0, "status": "success", "ground_truth": "PHISHING_CREDENTIAL_RESET",
         },
         {
             "timestamp": start + pd.Timedelta(minutes=15),
             "account_id": account, "age_group": "65+", "event_type": "transfer",
-            "device_id": f"device-{uuid.uuid4().hex[:8]}", "source_ip": _fake_public_ip(),
+            "device_id": _fake_device_id(), "source_ip": _fake_public_ip(),
             "amount": 3500.00, "status": "success", "ground_truth": "PHISHING_CREDENTIAL_RESET",
         },
     ]
@@ -185,6 +196,7 @@ def main():
     args = parser.parse_args()
 
     np.random.seed(args.seed)
+    _seed_device_ids(args.seed)
 
     accounts = [f"acct-{i:03d}" for i in range(args.n_accounts)]
     start = pd.Timestamp("2026-06-01")

@@ -255,3 +255,18 @@ def test_alerts_are_per_episode_and_ranked_by_evidence(sample_log):
     for alert in alerts:
         if alert["fraud_typologies"] == "Unclassified":
             assert alert["severity"] == "low"
+
+
+def test_same_seed_reproduces_the_same_log(tmp_path):
+    """--seed must cover every random field, device IDs included."""
+    outs = []
+    for name, seed in [("a", "42"), ("b", "42"), ("c", "7")]:
+        out = tmp_path / f"{name}.csv"
+        subprocess.run(
+            [sys.executable, "generate_sample_data.py", "--output", str(out), "--seed", seed],
+            cwd=REPO_ROOT, check=True, capture_output=True,
+        )
+        outs.append(out.read_text())
+
+    assert outs[0] == outs[1], "same seed produced different data"
+    assert outs[0] != outs[2], "different seeds produced identical data"
