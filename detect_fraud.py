@@ -70,9 +70,22 @@ def summarize(result: pd.DataFrame) -> None:
         print(f"{len(classified)} of {len(episodes)} episodes matched a known fraud typology.")
         print()
         print("Top episodes for review:")
-        cols = ["account_id", "start", "n_flagged", "amount_transferred",
-                "fraud_typologies", "worst_anomaly_score"]
-        print(episodes[cols].head(10).to_string(index=False))
+        view = episodes.head(10)[[
+            "account_id", "start", "n_flagged", "amount_transferred",
+            "typology_codes", "worst_anomaly_score",
+        ]].rename(columns={
+            "n_flagged": "flagged",
+            "amount_transferred": "amount",
+            "typology_codes": "typology",
+            "worst_anomaly_score": "score",
+        })
+        view["score"] = view["score"].round(4)
+        print(view.to_string(index=False))
+        print()
+        print("Codes: ATO=Account Takeover, ROMANCE=Romance/Grandparent Scam,")
+        print("       TECH_SUPPORT=Tech Support Scam, PHISHING=Phishing Credential Reset,")
+        print("       '-' = flagged by the model, no known pattern matched.")
+        print("Full typology names are in the CSV and JSON output.")
 
 
 def _severity(episode) -> str:

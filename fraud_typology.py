@@ -11,18 +11,22 @@ import pandas as pd
 
 TYPOLOGIES = {
     "ACCOUNT_TAKEOVER": {
+        "short": "ATO",
         "name": "Account Takeover",
         "description": "Credential stuffing or stolen-credential access from a new device or IP",
     },
     "ROMANCE_GRANDPARENT_SCAM": {
+        "short": "ROMANCE",
         "name": "Romance / Grandparent Scam Transfer",
         "description": "A new payee added shortly before an unusually large transfer",
     },
     "TECH_SUPPORT_SCAM": {
+        "short": "TECH_SUPPORT",
         "name": "Tech Support Scam Remote Access Change",
         "description": "Off-hours sensitive account changes in rapid succession, consistent with a scammer walking a victim through account changes over the phone",
     },
     "PHISHING_CREDENTIAL_RESET": {
+        "short": "PHISHING",
         "name": "Phishing-Enabled Credential Reset",
         "description": "A contact information change followed shortly by a large transfer, consistent with a scammer rerouting account recovery before draining funds",
     },
@@ -56,3 +60,8 @@ def annotate(df: pd.DataFrame) -> pd.DataFrame:
         axis=1,
     )
     return df
+
+
+def short_names(keys) -> str:
+    """Compact codes for console output; full names are kept in the CSV and JSON."""
+    return ", ".join(TYPOLOGIES[k]["short"] for k in keys) or "-"

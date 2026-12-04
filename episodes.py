@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from fraud_typology import TYPOLOGIES, classify_row
+from fraud_typology import TYPOLOGIES, classify_row, short_names
 
 # activity more than this far apart is treated as a separate incident
 EPISODE_GAP = pd.Timedelta(hours=2)
@@ -82,6 +82,7 @@ def summarize_episodes(df: pd.DataFrame) -> pd.DataFrame:
             "amount_transferred": transferred,
             "event_types": ", ".join(dict.fromkeys(events["event_type"])),
             "fraud_typologies": ", ".join(TYPOLOGIES[k]["name"] for k in keys) or "Unclassified",
+            "typology_codes": short_names(keys),
             "typology_keys": keys,
         })
 
@@ -89,7 +90,7 @@ def summarize_episodes(df: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=[
             "episode_id", "account_id", "start", "end", "n_events", "n_flagged",
             "worst_anomaly_score", "amount_transferred", "event_types",
-            "fraud_typologies", "typology_keys",
+            "fraud_typologies", "typology_codes", "typology_keys",
         ])
 
     return pd.DataFrame(rows).sort_values("worst_anomaly_score").reset_index(drop=True)

@@ -45,6 +45,14 @@ pip install pytest
 pytest -q
 ```
 
+## Screenshots
+
+A full end-to-end run is captured in [`docs/screenshots/`](docs/screenshots/),
+including the detection output, the alert format, the activity chart, the
+contamination sweep and the test suite.
+
+![Detection run](docs/screenshots/04-detection.png)
+
 ## Modules
 
 | File | Role |
