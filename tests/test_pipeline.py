@@ -62,17 +62,56 @@ def test_first_event_is_not_flagged_as_new_device():
 
 
 def test_new_payee_then_transfer_and_amount_ratio():
-    df = _log([
-        ("2026-06-01 10:00", "transfer", "device-a", "192.168.1.5", 100.0, "success"),
-        ("2026-06-02 10:00", "transfer", "device-a", "192.168.1.5", 100.0, "success"),
+    rows = [
+        (f"2026-06-0{i} 10:00", "transfer", "device-a", "192.168.1.5", 100.0, "success")
+        for i in range(1, 7)
+    ]
+    rows += [
         ("2026-06-18 14:00", "add_payee", "device-a", "192.168.1.5", 0.0, "success"),
         ("2026-06-18 14:10", "transfer", "device-a", "192.168.1.5", 4800.0, "success"),
-    ])
-    out = engineer_features(df)
+    ]
+    out = engineer_features(_log(rows))
     last = out.iloc[-1]
     assert last["new_payee_then_transfer"] == 1
-    assert last["amount_vs_history_ratio"] == pytest.approx(48.0)
+    assert last["amount_vs_history_ratio"] == pytest.approx(48.0)  # 4800 / max(median 100, floor 100)
     assert "ROMANCE_GRANDPARENT_SCAM" in classify_row(last)
+
+
+def test_amount_ratio_needs_history_before_calling_a_transfer_unusual():
+    """A thin history must not turn an ordinary transfer into an outlier."""
+    rows = [
+        ("2026-06-01 10:00", "transfer", "device-a", "192.168.1.5", 40.0, "success"),
+        ("2026-06-02 10:00", "transfer", "device-a", "192.168.1.5", 45.0, "success"),
+        ("2026-06-03 10:00", "transfer", "device-a", "192.168.1.5", 268.0, "success"),
+    ]
+    out = engineer_features(_log(rows))
+    assert out.iloc[-1]["amount_vs_history_ratio"] == 1.0
+
+    # with enough history, a small baseline is still floored so everyday
+    # amounts stay ordinary
+    rows = [
+        (f"2026-06-0{i} 10:00", "transfer", "device-a", "192.168.1.5", 20.0, "success")
+        for i in range(1, 7)
+    ]
+    rows.append(("2026-06-08 10:00", "transfer", "device-a", "192.168.1.5", 268.0, "success"))
+    out = engineer_features(_log(rows))
+    assert out.iloc[-1]["amount_vs_history_ratio"] == pytest.approx(2.68)
+
+
+def test_generator_produces_benign_sensitive_activity(sample_log):
+    """Sensitive events and off-hours activity must not belong only to scam accounts."""
+    df = pd.read_csv(sample_log)
+    scam_accounts = {"acct-000", "acct-001", "acct-002", "acct-003"}
+    benign = df[~df["account_id"].isin(scam_accounts)]
+
+    sensitive = benign[benign["event_type"].isin(["password_reset", "contact_change", "add_payee"])]
+    assert len(sensitive) > 0, "benign accounts never do sensitive actions; the model would cheat"
+
+    hours = pd.to_datetime(benign["timestamp"]).dt.hour
+    assert ((hours >= 22) | (hours < 7)).sum() > 0, "off-hours would be a perfect scam tell"
+
+    assert benign.groupby("account_id")["device_id"].nunique().max() > 1
+    assert len(benign[benign["event_type"] == "login_failed"]) > 0
 
 
 def test_contact_change_then_transfer():

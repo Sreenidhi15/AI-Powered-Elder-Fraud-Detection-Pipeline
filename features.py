@@ -35,6 +35,15 @@ FAIL_BURST_WINDOW = pd.Timedelta(minutes=10)
 RAPID_ACTION_WINDOW = pd.Timedelta(minutes=30)
 PRECURSOR_WINDOW = pd.Timedelta(hours=1)
 
+# an account needs a real transfer history before "unusually large" means
+# anything; the median of one or two transfers is noise, and dividing by it
+# turns an ordinary $268 transfer into a 6x outlier
+MIN_TRANSFER_HISTORY = 5
+
+# and a floor under the baseline, so an account whose history is a few small
+# $20 transfers does not make every normal payment look enormous
+MIN_BASELINE_AMOUNT = 100.0
+
 REQUIRED_COLUMNS = [
     "timestamp",
     "account_id",
@@ -122,9 +131,13 @@ def _account_features(group: pd.DataFrame) -> pd.DataFrame:
             h[1] == "add_payee" and ts - h[0] <= PRECURSOR_WINDOW for h in history
         ))
 
-        if is_transfer:
-            baseline = np.median(prior_transfer_amounts) if prior_transfer_amounts else 0.0
-            amount_vs_history_ratio = amount / baseline if baseline > 0 else (1.0 if amount > 0 else 0.0)
+        if is_transfer and len(prior_transfer_amounts) >= MIN_TRANSFER_HISTORY:
+            baseline = max(float(np.median(prior_transfer_amounts)), MIN_BASELINE_AMOUNT)
+            amount_vs_history_ratio = amount / baseline
+        elif is_transfer:
+            # not enough history to judge; treat as typical rather than invent
+            # an outlier out of a one-sample median
+            amount_vs_history_ratio = 1.0
         else:
             amount_vs_history_ratio = 0.0
 

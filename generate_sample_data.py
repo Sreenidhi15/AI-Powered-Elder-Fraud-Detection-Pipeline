@@ -27,31 +27,73 @@ def _fake_public_ip() -> str:
 
 
 def generate_normal_activity(accounts: list, n_events: int, start: pd.Timestamp) -> list:
+    """Generate benign activity that still exercises every feature.
+
+    Real customers use more than one device, occasionally bank at odd hours,
+    and legitimately reset a password or add a payee. If benign activity never
+    does those things, the model is not detecting behavior, it is detecting
+    event types that only appear inside the injected scams.
+    """
     rows = []
-    devices = {acct: f"device-{uuid.uuid4().hex[:8]}" for acct in accounts}
-    ips = {acct: f"192.168.1.{np.random.randint(2, 50)}" for acct in accounts}
+
+    # each account has a small set of its own devices and IPs (home laptop,
+    # phone, maybe a tablet) rather than exactly one forever
+    devices = {
+        acct: [f"device-{uuid.uuid4().hex[:8]}" for _ in range(np.random.randint(1, 4))]
+        for acct in accounts
+    }
+    ips = {
+        acct: [f"192.168.{np.random.randint(0, 5)}.{np.random.randint(2, 50)}"
+               for _ in range(np.random.randint(1, 4))]
+        for acct in accounts
+    }
+
+    event_types = ["login", "transfer", "password_reset", "contact_change", "add_payee"]
+    event_probs = [0.72, 0.20, 0.03, 0.02, 0.03]
 
     for _ in range(n_events):
         acct = np.random.choice(accounts)
+
+        # most activity falls in normal customer hours, but a real population
+        # has early risers and insomniacs, so off-hours alone is not a red flag
+        if np.random.rand() < 0.06:
+            hour = int(np.random.choice([0, 1, 2, 3, 4, 5, 6, 22, 23]))
+        else:
+            hour = int(np.random.randint(8, 21))
+
         ts = start + pd.Timedelta(
-            hours=np.random.randint(8, 20),
-            minutes=np.random.randint(0, 60),
-            days=np.random.randint(0, 30),
+            days=int(np.random.randint(0, 30)),
+            hours=hour,
+            minutes=int(np.random.randint(0, 60)),
+            seconds=int(np.random.randint(0, 60)),
         )
-        event_type = np.random.choice(
-            ["login", "login", "login", "transfer"], p=[0.5, 0.25, 0.15, 0.10]
-        )
-        amount = round(np.random.uniform(20, 300), 2) if event_type == "transfer" else 0.0
+
+        event_type = str(np.random.choice(event_types, p=event_probs))
+
+        if event_type == "transfer":
+            # everyday amounts, with an occasional legitimate large one
+            # (rent, a car repair, a grandchild's birthday)
+            if np.random.rand() < 0.08:
+                amount = round(float(np.random.uniform(600, 2000)), 2)
+            else:
+                amount = round(float(np.random.uniform(20, 300)), 2)
+        else:
+            amount = 0.0
+
+        # a small share of benign logins fail: wrong password, caps lock
+        status = "success"
+        if event_type == "login" and np.random.rand() < 0.04:
+            event_type, status = "login_failed", "failure"
 
         rows.append({
             "timestamp": ts,
             "account_id": acct,
             "age_group": "65+",
             "event_type": event_type,
-            "device_id": devices[acct],
-            "source_ip": ips[acct],
+            "device_id": str(np.random.choice(devices[acct])),
+            "source_ip": str(np.random.choice(ips[acct])),
             "amount": amount,
-            "status": "success",
+            "status": status,
         })
     return rows
 
@@ -82,31 +124,31 @@ def inject_account_takeover(account: str, start: pd.Timestamp) -> list:
     return rows
 
 
-def inject_romance_scam(account: str, start: pd.Timestamp) -> list:
+def inject_romance_scam(account: str, start: pd.Timestamp, device: str, ip: str) -> list:
     return [
         {
             "timestamp": start,
             "account_id": account, "age_group": "65+", "event_type": "add_payee",
-            "device_id": "device-known", "source_ip": "192.168.1.10",
+            "device_id": device, "source_ip": ip,
             "amount": 0.0, "status": "success",
         },
         {
             "timestamp": start + pd.Timedelta(minutes=10),
             "account_id": account, "age_group": "65+", "event_type": "transfer",
-            "device_id": "device-known", "source_ip": "192.168.1.10",
+            "device_id": device, "source_ip": ip,
             "amount": 4800.00, "status": "success",
         },
     ]
 
 
-def inject_tech_support_scam(account: str, start: pd.Timestamp) -> list:
+def inject_tech_support_scam(account: str, start: pd.Timestamp, device: str, ip: str) -> list:
     rows = []
     events = ["password_reset", "contact_change", "add_payee", "transfer"]
     for i, etype in enumerate(events):
         rows.append({
             "timestamp": start + pd.Timedelta(minutes=i * 5),
             "account_id": account, "age_group": "65+", "event_type": etype,
-            "device_id": "device-known", "source_ip": "192.168.1.10",
+            "device_id": device, "source_ip": ip,
             "amount": 1200.00 if etype == "transfer" else 0.0,
             "status": "success",
         })
@@ -134,7 +176,7 @@ def main():
     parser = argparse.ArgumentParser(description="Generate synthetic elder account activity logs")
     parser.add_argument("--output", default="logs/sample.csv")
     parser.add_argument("--n-accounts", type=int, default=25)
-    parser.add_argument("--n-events", type=int, default=400)
+    parser.add_argument("--n-events", type=int, default=1500)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -144,9 +186,16 @@ def main():
     start = pd.Timestamp("2026-06-01")
 
     rows = generate_normal_activity(accounts, args.n_events, start)
+
+    # the victim's own device/IP, so the scams that run through the victim
+    # (romance, tech support) do not look like a new device by construction
+    known = {}
+    for row in rows:
+        known.setdefault(row["account_id"], (row["device_id"], row["source_ip"]))
+
     rows += inject_account_takeover(accounts[0], pd.Timestamp("2026-06-15 03:00:00"))
-    rows += inject_romance_scam(accounts[1], pd.Timestamp("2026-06-18 14:00:00"))
-    rows += inject_tech_support_scam(accounts[2], pd.Timestamp("2026-06-20 23:30:00"))
+    rows += inject_romance_scam(accounts[1], pd.Timestamp("2026-06-18 14:00:00"), *known[accounts[1]])
+    rows += inject_tech_support_scam(accounts[2], pd.Timestamp("2026-06-20 23:30:00"), *known[accounts[2]])
     rows += inject_phishing_reset(accounts[3], pd.Timestamp("2026-06-22 11:00:00"))
 
     df = pd.DataFrame(rows).sort_values("timestamp").reset_index(drop=True)

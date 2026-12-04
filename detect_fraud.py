@@ -50,6 +50,10 @@ def run_detection(input_path: str, contamination: float = 0.05, random_state: in
 
 def summarize(result: pd.DataFrame) -> None:
     total = len(result)
+    if not total:
+        print("No events to score.")
+        return
+
     flagged = int(result["is_anomaly"].sum())
     print(f"Scored {total} events, flagged {flagged} as anomalous ({flagged / total:.1%}).")
 
